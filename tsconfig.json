@@ -18,11 +18,10 @@
   "include": [
     "cli/**/*.ts",
     "templates/templateBun/tg/**/*.ts",
-    "templates/templateBun/starter/**/*.ts",
     "tests/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "templates/templateBun/starter/miniapp/public/**"
+    "templates/templateBun/starter/**"
   ]
 }

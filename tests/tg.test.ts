@@ -71,7 +71,7 @@ describe('Telegram Mini App initData validation', () => {
       { name: 'Ed25519' },
       true,
       ['sign', 'verify']
-    )) as CryptoKeyPair;
+    )) as unknown as CryptoKeyPair;
 
     const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
     const pubHex = [...rawPub].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -154,7 +154,7 @@ describe('TelegramAPI HTTP client & Bot API 10.5 helpers', () => {
       seenContentType = headers.get('content-type') || '';
       seenBody = init?.body;
       return new Response(JSON.stringify({ ok: true, result: { message_id: 10 } }), { status: 200 });
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const tg = new TelegramAPI(FAKE_TOKEN, { logger: silentLogger });
     await tg.sendMessage(1, 'hello');
@@ -186,7 +186,7 @@ describe('TelegramAPI HTTP client & Bot API 10.5 helpers', () => {
         JSON.stringify({ ok: false, error_code: 403, description: 'Forbidden: bot was blocked' }),
         { status: 403 }
       );
-    }) as typeof fetch;
+    }) as unknown as typeof fetch;
 
     const tg = new TelegramAPI(FAKE_TOKEN, { logger: silentLogger });
     expect(await tg.answerCallbackQuery('old')).toBe(true);
