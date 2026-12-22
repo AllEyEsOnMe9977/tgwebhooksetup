@@ -1,0 +1,18 @@
+{
+  "name": "tgwebhooksetup",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "100% Bun 1.5 + TypeScript Telegram Bot & Mini App auto-setup toolkit (Bot API 10.5, systemd, Nginx + Certbot, bun:sqlite / Bun.SQL MariaDB)",
+  "scripts": {
+    "check": "bun check",
+    "test": "bun test",
+    "lint": "bun lint",
+    "fmt": "bun fmt",
+    "setup": "bun run cli/setup.ts",
+    "uninstall": "bun run cli/uninstall.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

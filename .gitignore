@@ -1,23 +1,9 @@
-# Dependencies & runtime cache
 node_modules/
 .bun/
 bun.lock
 bun.lockb
-
-# Environment files
 .env
 .env.*
-!.env.example
-
-# Logs & runtime data
 logs/
-*.log
 data/
-
-# Build & TypeScript cache
 dist/
-*.tsbuildinfo
-
-# OS metadata
-.DS_Store
-Thumbs.db

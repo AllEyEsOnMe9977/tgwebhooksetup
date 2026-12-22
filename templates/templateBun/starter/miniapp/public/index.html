@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>{{MINIAPP_TITLE}}</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <span class="badge" id="status-badge">Connecting…</span>
+        <h1>{{MINIAPP_TITLE}}</h1>
+        <p class="subtitle" id="subtitle">Powered by Bun &amp; Telegram Bot API 10.5</p>
+      </header>
+
+      <section class="card">
+        <h2>Session</h2>
+        <dl class="meta">
+          <div>
+            <dt>Environment</dt>
+            <dd id="env-value">Checking…</dd>
+          </div>
+          <div>
+            <dt>User</dt>
+            <dd id="user-value">—</dd>
+          </div>
+          <div>
+            <dt>Backend</dt>
+            <dd id="backend-value">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="actions">
+        <button id="ping-btn" type="button" class="primary">Ping Bot Backend</button>
+        <p class="result" id="action-result" aria-live="polite"></p>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

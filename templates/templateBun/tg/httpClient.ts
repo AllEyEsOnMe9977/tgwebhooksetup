@@ -1,185 +1,307 @@
 // tg/httpClient.ts
-// Base class: holds the bot token, logger, and the low-level _call() method
-// that every feature module (messaging, files, chatInfo, webhook) relies on.
-// Retry, rate-limit, and benign-error-swallowing logic lives here ONLY.
+// Core Bun-native HTTP client for Telegram Bot API 10.5.
+// Features: JSON & automatic multipart/form-data uploads, request timeouts,
+// 429 flood-wait retries, benign 400 swallowing, exponential backoff, debug logging.
 
 import type { Logger, TelegramAPIOptions, TelegramParams, TelegramResponseEnvelope } from './types';
 
+export class TelegramApiError extends Error {
+  readonly errorCode: number;
+  readonly description: string;
+  readonly method: string;
+  readonly parameters?: TelegramResponseEnvelope['parameters'];
+
+  constructor(
+    method: string,
+    errorCode: number,
+    description: string,
+    parameters?: TelegramResponseEnvelope['parameters']
+  ) {
+    super(`Telegram API Error ${errorCode} on [${method}]: ${description}`);
+    this.name = 'TelegramApiError';
+    this.method = method;
+    this.errorCode = errorCode;
+    this.description = description;
+    this.parameters = parameters;
+  }
+}
+
+interface BinaryWrapper {
+  filename: string;
+  data: Blob | Uint8Array | ArrayBuffer;
+  contentType?: string;
+}
+
+function isBinaryWrapper(value: unknown): value is BinaryWrapper {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'filename' in value &&
+    'data' in value &&
+    typeof (value as BinaryWrapper).filename === 'string'
+  );
+}
+
+function isBinaryValue(value: unknown): boolean {
+  return (
+    value instanceof Blob ||
+    value instanceof Uint8Array ||
+    value instanceof ArrayBuffer ||
+    isBinaryWrapper(value)
+  );
+}
+
+function toBlob(value: unknown): { blob: Blob; filename?: string } {
+  if (isBinaryWrapper(value)) {
+    const raw = value.data;
+    const blob =
+      raw instanceof Blob
+        ? raw
+        : new Blob([raw instanceof ArrayBuffer ? raw : new Uint8Array(raw)], {
+            type: value.contentType || 'application/octet-stream',
+          });
+    return { blob, filename: value.filename };
+  }
+  if (value instanceof Blob) {
+    const name = value instanceof File ? value.name : undefined;
+    return { blob: value, filename: name };
+  }
+  if (value instanceof Uint8Array) {
+    return { blob: new Blob([new Uint8Array(value)]), filename: 'file.bin' };
+  }
+  if (value instanceof ArrayBuffer) {
+    return { blob: new Blob([value]), filename: 'file.bin' };
+  }
+  throw new TypeError('Unsupported binary payload');
+}
+
+function stripUndefined(data: TelegramParams): TelegramParams {
+  const out: TelegramParams = {};
+  for (const [k, v] of Object.entries(data)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+function isBenignBadRequest(method: string, description: string): 'callback' | 'edit' | null {
+  if (method === 'answerCallbackQuery' && /query is too old|query ID is invalid/i.test(description)) {
+    return 'callback';
+  }
+  if (
+    (method === 'editMessageText' ||
+      method === 'editMessageCaption' ||
+      method === 'editMessageReplyMarkup' ||
+      method === 'editEphemeralMessageText' ||
+      method === 'editEphemeralMessageCaption' ||
+      method === 'editEphemeralMessageReplyMarkup') &&
+    /message is not modified/i.test(description)
+  ) {
+    return 'edit';
+  }
+  return null;
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'TimeoutError') return true;
+  return /ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ConnectionRefused|FailedToOpenSocket|Unable to connect/i.test(
+    err.message
+  );
+}
+
 export class TelegramHttpClient {
+  protected readonly botToken: string;
+  protected readonly apiBaseUrl: string;
   protected readonly API_URL: string;
   protected readonly logger: Logger;
   protected readonly debug: boolean;
+  protected readonly timeoutMs: number;
+  protected readonly maxRetries: number;
 
-  /**
-   * @param botToken — your bot's token
-   * @param options
-   */
-  constructor(botToken: string, { logger = console }: TelegramAPIOptions = {}) {
+  constructor(botToken: string, options: TelegramAPIOptions = {}) {
     if (!botToken) throw new Error('Bot token is required');
-    this.API_URL = `https://api.telegram.org/bot${botToken}`;
-    this.logger = logger;
-    // Verbose mode: full request/response logging, including quiet getUpdates
-    // polls. Off by default to keep journald readable; set DEBUG_TG_API=1
-    // (or "true") in .env to restore full visibility while debugging.
-    this.debug = process.env.DEBUG_TG_API === '1' || process.env.DEBUG_TG_API === 'true';
+    this.botToken = botToken;
+    this.apiBaseUrl = (options.apiBaseUrl || 'https://api.telegram.org').replace(/\/+$/, '');
+    this.API_URL = `${this.apiBaseUrl}/bot${botToken}`;
+    this.logger = options.logger ?? console;
+    this.timeoutMs = options.timeoutMs ?? 35_000;
+    this.maxRetries = options.maxRetries ?? 3;
+
+    const debugEnv =
+      typeof Bun !== 'undefined' ? Bun.env.DEBUG_TG_API : process.env.DEBUG_TG_API;
+    this.debug = debugEnv === '1' || debugEnv === 'true';
   }
 
-  /**
-   * Compact a payload/result for logging: single-line JSON, truncated so
-   * large arrays (allowed_updates, media groups, etc.) don't flood the console.
-   */
+  /** Build a public download URL for a resolved Telegram `file_path`. */
+  getFileDownloadUrl(filePath: string): string {
+    return `${this.apiBaseUrl}/file/bot${this.botToken}/${filePath.replace(/^\/+/, '')}`;
+  }
+
+  /** Public escape hatch to call any Bot API method directly (future-proof). */
+  call<T = unknown>(method: string, data: TelegramParams = {}, isPost: boolean = true): Promise<T> {
+    return this._call<T>(method, data, isPost);
+  }
+
+  /** Compact single-line JSON for readable journald logs. */
   protected _compactPayload(value: unknown, maxLen: number = 300): string {
     if (value === undefined) return '';
     let str: string;
     try {
-      str = JSON.stringify(value);
+      str = JSON.stringify(value, (_k, v) => (isBinaryValue(v) ? '[binary]' : v));
     } catch {
       str = String(value);
     }
     return str.length > maxLen ? `${str.slice(0, maxLen)}…(${str.length} chars)` : str;
   }
 
-  /**
-   * Generic GET/POST wrapper with retries, rate-limit handling, and logging.
-   */
+  /** Generic GET/POST/multipart wrapper with retry, timeout, flood-wait & logging. */
   protected async _call<T = unknown>(
     method: string,
     data: TelegramParams = {},
     isPost: boolean = true
   ): Promise<T> {
+    const clean = stripUndefined(data);
     const url = `${this.API_URL}/${method}`;
-    const maxNetworkRetries = 3;
+    const hasBinary = isPost && Object.values(clean).some(isBinaryValue);
     let networkAttempts = 0;
 
-    // Build fetch options
-    const options: Parameters<typeof fetch>[1] = isPost
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data),
-        }
-      : { method: 'GET' };
-    const requestUrl = isPost
-      ? url
-      : `${url}?${new URLSearchParams(data as Record<string, string>)}`;
+    // Auto-extend timeout for long-polling getUpdates.
+    const pollSec = method === 'getUpdates' ? Number(clean.timeout ?? 0) : 0;
+    const effectiveTimeoutMs = Math.max(this.timeoutMs, (pollSec + 15) * 1_000);
 
-    // Inside _call(method, data = {}, isPost = true)
+    let requestUrl = url;
+    let baseInit: RequestInit;
+
+    if (!isPost) {
+      const qs = new URLSearchParams();
+      for (const [k, v] of Object.entries(clean)) {
+        qs.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+      }
+      const query = qs.toString();
+      if (query) requestUrl = `${url}?${query}`;
+      baseInit = { method: 'GET' };
+    } else if (hasBinary) {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(clean)) {
+        if (isBinaryValue(v)) {
+          const { blob, filename } = toBlob(v);
+          if (filename) form.append(k, blob, filename);
+          else form.append(k, blob);
+        } else if (typeof v === 'object' && v !== null) {
+          form.append(k, JSON.stringify(v));
+        } else {
+          form.append(k, String(v));
+        }
+      }
+      baseInit = { method: 'POST', body: form };
+    } else {
+      baseInit = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clean),
+      };
+    }
+
     while (true) {
       try {
-        // Don't spam logs every 30s for empty long-polls — only log when there's
-        // something to say (non-getUpdates calls, or getUpdates with actual updates).
-        // DEBUG_TG_API=1 overrides this and logs every request in full.
         if (this.debug) {
-          this.logger.info(`→ [${method}] Request`, { url: requestUrl, payload: data });
+          this.logger.info(`→ [${method}]`, {
+            url: requestUrl.replace(this.botToken, '<TOKEN>'),
+            payload: this._compactPayload(clean, 2000),
+          });
         } else if (method !== 'getUpdates') {
-          this.logger.info(`→ [${method}]`, this._compactPayload(data));
+          this.logger.info(`→ [${method}]`, this._compactPayload(clean));
         }
-        const res: Response = await fetch(requestUrl, options);
+
+        const res = await fetch(requestUrl, {
+          ...baseInit,
+          signal: AbortSignal.timeout(effectiveTimeoutMs),
+        });
         const text = await res.text().catch(() => null);
 
         let json: TelegramResponseEnvelope<T>;
         try {
-          json = text ? (JSON.parse(text) as TelegramResponseEnvelope<T>) : ({} as TelegramResponseEnvelope<T>);
-        } catch (e) {
-          throw new Error(`Invalid JSON response (${res.status}): ${text}`);
+          json = text
+            ? (JSON.parse(text) as TelegramResponseEnvelope<T>)
+            : ({ ok: false } as TelegramResponseEnvelope<T>);
+        } catch {
+          throw new Error(`Invalid JSON response (${res.status}) on [${method}]: ${text?.slice(0, 200)}`);
         }
 
         // ---------- HTTP-level errors ----------
         if (!res.ok) {
-          const desc = json?.description || '';
-          // 429: respect retry-after as you already do
+          const code = json?.error_code ?? res.status;
+          const desc = json?.description || res.statusText || '';
+
           if (res.status === 429) {
             const retryAfter =
               json?.parameters?.retry_after ||
-              parseInt(res.headers.get('retry-after') || '', 10) ||
+              Number.parseInt(res.headers.get('retry-after') || '', 10) ||
               1;
-            this.logger.warn(`← [${method}] Rate limited. Retrying in ${retryAfter}s`, {
-              status: res.status, error: json,
-            });
-            await new Promise(r => setTimeout(r, retryAfter * 1000));
+            this.logger.warn(`← [${method}] Rate limited (429). Retrying in ${retryAfter}s`);
+            await Bun.sleep(retryAfter * 1_000);
             continue;
           }
 
-          // 👇 SWALLOW benign 400s
-          // (1) Stale callback ACKs are harmless → treat as success/no-op
-          if (
-            method === 'answerCallbackQuery' &&
-            res.status === 400 &&
-            /query is too old|query ID is invalid/i.test(desc)
-          ) {
-            this.logger.warn(`← [${method}] Stale callback (ignored): ${desc}`);
-            return true as unknown as T; // behave as success
-          }
-
-          // (2) No-op edits → treat as success
-          if (
-            (method === 'editMessageText' || method === 'editMessageReplyMarkup') &&
-            res.status === 400 &&
-            /message is not modified/i.test(desc)
-          ) {
-            this.logger.info(`← [${method}] No-op edit (ignored)`);
-            return (json?.result ?? true) as T; // behave as success
-          }
-
-          this.logger.error(`← [${method}] HTTP error`, { status: res.status, body: json || text });
-          throw new Error(`HTTP ${res.status}: ${desc || res.statusText}`);
-        }
-
-        // ---------- Bot API-level errors (ok:false with 200) ----------
-        if (json.ok === false) {
-          const code = json.error_code;
-          const desc = json.description || '';
-
-          // 429 flood-wait path (as you have)
-          if (json.parameters?.retry_after) {
-            const wait = json.parameters.retry_after;
-            this.logger.warn(`← [${method}] Flood wait ${wait}s`, { error_code: code, description: desc });
-            await new Promise(r => setTimeout(r, wait * 1000));
-            continue;
-          }
-
-          // 👇 SWALLOW benign bot errors as well (if they come via ok:false/200)
-          if (
-            method === 'answerCallbackQuery' &&
-            code === 400 &&
-            /query is too old|query ID is invalid/i.test(desc)
-          ) {
+          const benign = res.status === 400 ? isBenignBadRequest(method, desc) : null;
+          if (benign === 'callback') {
             this.logger.warn(`← [${method}] Stale callback (ignored): ${desc}`);
             return true as unknown as T;
           }
-          if (
-            (method === 'editMessageText' || method === 'editMessageReplyMarkup') &&
-            code === 400 &&
-            /message is not modified/i.test(desc)
-          ) {
+          if (benign === 'edit') {
             this.logger.info(`← [${method}] No-op edit (ignored)`);
             return (json?.result ?? true) as T;
           }
 
-          this.logger.error(`← [${method}] Telegram API error ${code}`, { description: desc, data });
-          throw new Error(`Telegram API Error ${code}: ${desc}`);
+          this.logger.error(`← [${method}] HTTP ${res.status}`, { description: desc });
+          throw new TelegramApiError(method, code, desc, json?.parameters);
+        }
+
+        // ---------- Bot API errors (ok:false with HTTP 200) ----------
+        if (json.ok === false) {
+          const code = json.error_code ?? 400;
+          const desc = json.description || '';
+
+          if (json.parameters?.retry_after) {
+            const wait = json.parameters.retry_after;
+            this.logger.warn(`← [${method}] Flood wait ${wait}s`, { code, desc });
+            await Bun.sleep(wait * 1_000);
+            continue;
+          }
+
+          const benign = code === 400 ? isBenignBadRequest(method, desc) : null;
+          if (benign === 'callback') {
+            this.logger.warn(`← [${method}] Stale callback (ignored): ${desc}`);
+            return true as unknown as T;
+          }
+          if (benign === 'edit') {
+            this.logger.info(`← [${method}] No-op edit (ignored)`);
+            return (json?.result ?? true) as T;
+          }
+
+          this.logger.error(`← [${method}] API error ${code}`, { description: desc });
+          throw new TelegramApiError(method, code, desc, json.parameters);
         }
 
         if (this.debug) {
-          this.logger.info(`← [${method}] Success`, { result: json.result });
+          this.logger.info(`← [${method}] OK`, this._compactPayload(json.result, 2000));
         } else if (method === 'getUpdates') {
           const count = Array.isArray(json.result) ? json.result.length : 0;
           if (count > 0) this.logger.info(`← [getUpdates] ${count} update(s)`);
-          // else: silent — this is the expected steady-state case, not worth a log line
         } else {
           this.logger.info(`← [${method}] OK`, this._compactPayload(json.result));
         }
         return json.result as T;
-      } catch (err: any) {
-        // Network or parsing failures
-        const isNetworkError =
-          err?.type === 'system' ||
-          /ECONNRESET|ENOTFOUND|ETIMEDOUT/.test(err?.message || '');
-        if (isNetworkError && networkAttempts < maxNetworkRetries) {
+      } catch (err: unknown) {
+        if (err instanceof TelegramApiError) throw err;
+        if (isTransientNetworkError(err) && networkAttempts < this.maxRetries) {
           const backoff = 2 ** networkAttempts * 1_000;
           networkAttempts++;
-          this.logger.warn(`*** Network error on [${method}]: ${err.message}. Retrying #${networkAttempts} in ${backoff}ms`);
-          await new Promise(r => setTimeout(r, backoff));
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.warn(
+            `*** Network error on [${method}]: ${msg}. Retry #${networkAttempts} in ${backoff}ms`
+          );
+          await Bun.sleep(backoff);
           continue;
         }
         this.logger.error(`*** Failed [${method}]`, err);

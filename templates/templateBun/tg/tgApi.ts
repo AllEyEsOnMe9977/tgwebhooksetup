@@ -1,42 +1,39 @@
 // tg/tgApi.ts
-// Public entry point. Composes feature modules (messaging, chatInfo, files,
-// webhook) into a single TelegramAPI class so existing call sites
-// (`new TelegramAPI(token).sendMessage(...)`) keep working unchanged.
-//
-// Split rationale: each concern now lives in its own file under tg/ for
-// easier maintenance (messaging.ts, chatInfo.ts, files.ts, webhook.ts),
-// while httpClient.ts holds the shared request/retry/logging core.
+// Public entry point for the modular Telegram Bot API 10.5 wrapper (Bun-native).
+// Composes messaging, chatInfo, files, payments, and webhook into a single TelegramAPI class.
 
-import { TelegramHttpClient } from './httpClient';
+import { TelegramHttpClient, TelegramApiError } from './httpClient';
 import { TelegramMessaging } from './messaging';
 import { TelegramChatInfo } from './chatInfo';
 import { TelegramFiles } from './files';
-import { TelegramWebhook } from './webhook';
+import { TelegramPayments } from './payments';
+import { TelegramWebhook, ALL_ALLOWED_UPDATES } from './webhook';
 import { applyMixins } from './mixin';
 
 import type { TelegramAPIOptions } from './types';
 
-// Re-export all types so `import { FileInfo } from './tg/tgApi'` etc. still works.
 export * from './types';
+export * from './miniapp';
+export * from './keyboards';
+export { TelegramApiError, ALL_ALLOWED_UPDATES };
 
-/**
- * TelegramAPI — combines TelegramHttpClient (base: constructor + _call)
- * with TelegramMessaging, TelegramChatInfo, TelegramFiles, TelegramWebhook.
- * Usage is unchanged: `new TelegramAPI(botToken, { logger }).sendMessage(...)`.
- */
 export class TelegramAPI extends TelegramHttpClient {
   constructor(botToken: string, options: TelegramAPIOptions = {}) {
     super(botToken, options);
   }
 }
 
-// Merge feature-module methods onto TelegramAPI's prototype.
-applyMixins(TelegramAPI, [TelegramMessaging, TelegramChatInfo, TelegramFiles, TelegramWebhook]);
+applyMixins(TelegramAPI, [
+  TelegramMessaging,
+  TelegramChatInfo,
+  TelegramFiles,
+  TelegramPayments,
+  TelegramWebhook,
+]);
 
-// TypeScript needs an explicit interface merge so it knows about the
-// mixed-in methods at compile time (applyMixins only does this at runtime).
 export interface TelegramAPI
   extends TelegramMessaging,
     TelegramChatInfo,
     TelegramFiles,
+    TelegramPayments,
     TelegramWebhook {}

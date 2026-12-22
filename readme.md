@@ -1,194 +1,153 @@
-# Telegram Bot Setup Scripts (Bun + systemd)
+# tgwebhooksetup — Bun 1.5 + TypeScript Telegram Bot & Mini App Auto-Setup
 
-Interactive Bash installer and uninstaller that turn a fresh Debian/Ubuntu server into a running **Bun + systemd** Telegram bot. The installer asks a series of questions, then provisions everything needed — nginx, Let's Encrypt TLS (in webhook mode), an optional database (`bun:sqlite` or MariaDB), and a modular TypeScript bot project — and starts the bot under a hardened native `systemd` unit so it stays running and survives reboots.
+100% **Bun 1.5 + TypeScript** automated installer and uninstaller for Debian/Ubuntu servers. Provisions a zero-runtime-dependency Telegram bot — and optional **Telegram Mini App** with HMAC-SHA256 `initData` authentication — behind hardened `systemd`, Nginx + Let's Encrypt TLS, and native `bun:sqlite` or `Bun.SQL` MariaDB.
 
 | Script | Purpose |
 |---|---|
-| `bun-webhook-setup.sh` | Installs Bun (if missing), provisions nginx/TLS/DB, scaffolds a modular Bun + TypeScript bot project, and starts it under `systemd` |
-| `bun-webhook-uninstall.sh` | Fully removes a project created by `bun-webhook-setup.sh` (systemd unit, webhook, nginx snippets, optional MariaDB DB/user, project dir, system user) |
+| `bun-webhook-setup.sh` | Thin Bash bootstrapper: installs/upgrades latest Bun (copies binary to `/usr/local/bin/bun`), then runs `bun run cli/setup.ts` |
+| `bun-webhook-uninstall.sh` | Thin Bash bootstrapper: runs `bun run cli/uninstall.ts` for symmetric teardown |
+| `cli/setup.ts` | Modular Bun + TypeScript installer (interactive **and** `--non-interactive` flags) |
+| `cli/uninstall.ts` | Symmetric teardown (systemd, Telegram `deleteWebhook`, Nginx snippet/include/auto-site, MariaDB DB & users, dir, system user) |
 
-## Purpose
+## Highlights (v2.0 — Bun 1.5 & Telegram Bot API 10.5)
 
-Setting up a Telegram bot properly involves repetitive, error-prone steps: putting a domain behind HTTPS, configuring an nginx reverse proxy, generating a webhook secret, wiring up a database, and configuring process supervision so the bot survives SSH disconnects and reboots. `bun-webhook-setup.sh` automates all of that in one interactive run with zero build step (`bun` runs `.ts` directly) and no third-party process manager.
-
-Two update delivery modes are supported:
-
-- **Webhook mode** — Telegram pushes updates to a public HTTPS URL. The script sets up nginx + Let's Encrypt TLS for you. Best for VPS/servers with a public domain.
-- **Polling mode** — the bot connects outward to Telegram and pulls updates via `getUpdates`. No domain, nginx, or certificate needed. Best for local machines, home servers, or anything without a public IP.
-
-You can run `bun-webhook-setup.sh` multiple times on the same server to host multiple bots — it detects existing nginx configs for a domain and adds a new location snippet alongside them instead of overwriting anything.
+- **Zero runtime npm dependencies** in generated bots:
+  - Native `Bun.env` auto-loads `.env` (no `dotenv`)
+  - Native `Bun.serve()` HTTP server with constant-time webhook secret verification (no `express`)
+  - Native `bun:sqlite` (WAL mode) and native `Bun.SQL` MariaDB driver (no `mariadb` package)
+  - Native `Bun.write()` file downloads & automatic `FormData` multipart uploads
+- **Telegram Bot API 10.5 (`templates/templateBun/tg/`)**:
+  - `BotFullInfo` & `setMySettings`, all **29 official `Update` types** (`ALL_ALLOWED_UPDATES`)
+  - Streaming drafts (`sendMessageDraft`, `sendRichMessageDraft`), Rich Messages (`sendRichMessage` with 10.1–10.5 blocks)
+  - Ephemeral Messages (`editEphemeralMessage*`, `deleteEphemeralMessage`), HTML Widgets (`sendWidget`, `answerWidgetQuery`), Guest Mode (`answerGuestQuery`)
+  - Live Photos, Paid Media, Checklists, Batch Forward/Copy/Delete, Forum/Private Topics, Stars & Gifts, Business & Managed Bots
+  - Fluent `InlineKeyboard` & `ReplyKeyboard` builders
+  - Official Mini App `initData` verification: HMAC-SHA256 (`validateInitData`) & third-party Ed25519 (`validateInitDataThirdParty`)
+- **Full Telegram Mini App auto-setup (webhook mode)**:
+  - Nginx snippet exposes `location = <miniapp-path>` redirect + `location ^~ <miniapp-path>/` with WebView-safe `frame-ancestors` CSP headers and NO Telegram IP allowlist (while keeping the webhook endpoint protected!)
+  - Scaffolds mobile-first Mini App frontend (`miniapp/public/{index.html,styles.css,app.js}`) respecting Bot API 8.0+ safe-area insets + authenticated backend API (`miniapp/api.ts`)
+  - Auto-configures Telegram's chat menu button (`setChatMenuButton`) and `/app` command
+- **Proper brace-depth Nginx parser** (`cli/lib/nginx.ts`) supporting marker comments, `location / { return 404; }`, and Certbot-style configs where `listen 443` sits at the bottom of the server block, with symmetric cleanup and collision checks.
+- **Built-in Bun 1.5 tooling**: `bun check`, `bun test`, `bun lint`, `bun fmt`, `@types/bun`.
 
 ## Prerequisites
 
-- A Debian/Ubuntu server with `apt-get` (the script exits early on other distros).
-- Root access (`sudo`).
-- A Telegram bot token from [@BotFather](https://t.me/BotFather).
-- For **webhook mode only**: a domain name pointing at the server's public IP, with ports 80 and 443 open.
-- Your Telegram numeric chat ID(s) — message [@userinfobot](https://t.me/userinfobot) to get yours.
+- Debian/Ubuntu server with `apt-get` and root (`sudo`).
+- Bot token from [@BotFather](https://t.me/BotFather).
+- For **webhook + Mini App mode**: a public domain pointing to the server IP (ports 80 & 443 open).
 
-## Installation
-
-First-time clone:
+## Installation & Usage
 
 ```bash
 cd /opt
 git clone https://github.com/AllEyEsOnMe9977/tgwebhooksetup.git
 cd tgwebhooksetup
-```
 
-Run the installer:
-
-```bash
+# Interactive setup
 sudo bash bun-webhook-setup.sh
 ```
 
-### Updating to the latest version of the scripts
-
-Pull the latest changes in place instead of deleting and re-cloning:
+### Non-interactive / Automated Setup
 
 ```bash
-cd /opt/tgwebhooksetup
-git fetch origin
-git pull origin main
+# Webhook + Mini App + SQLite
+sudo bash bun-webhook-setup.sh --non-interactive \
+  --token "<BOT_TOKEN>" \
+  --mode webhook \
+  --project my-bot \
+  --domain https://bot.example.com \
+  --miniapp --miniapp-path /my-app --miniapp-title "My App" --menu-button \
+  --opt --db sqlite
+
+# Polling + MariaDB (Bun.SQL)
+sudo bash bun-webhook-setup.sh --non-interactive \
+  --token "<BOT_TOKEN>" \
+  --mode polling \
+  --project my-poller \
+  --opt --db mariadb
 ```
 
-If `git pull` reports local changes conflicting with the update, inspect `git status` first and commit or stash anything you want to keep before pulling.
+Run `sudo bash bun-webhook-setup.sh --help` for all flags (`--port`, `--webhook-path`, `--secret`, `--tg-ips`, `--owners`, `--email`, `--no-miniapp`, `--no-menu-button`, `--db-name`, `--db-user`, `--upgrade-bun`, etc.).
 
-> Re-running `bun-webhook-setup.sh` is safe for adding new bots on the same server — just `git pull` first to make sure you're on the latest version.
+## Generated Project Layout
 
-## What the installer asks you
-
-Defaults are shown in `[brackets]` — press Enter to accept them.
-
-| Prompt | Notes |
-|---|---|
-| Telegram bot token | Validated against Telegram's token format before continuing. |
-| Bot mode: webhook or polling | `w` (default) or `p`. Controls whether nginx/TLS/domain questions appear. |
-| Project name | Used for folder naming, nginx snippet naming, systemd unit naming, and dedicated system user/group. |
-| Public HTTPS domain *(webhook mode only)* | Must start with `https://`. |
-| Backend port *(webhook mode only)* | Leave blank to auto-pick a free local port on `127.0.0.1`. |
-| Custom webhook path *(webhook mode only)* | Leave blank to auto-generate an unguessable path (`/project_XXXXXX`). |
-| Place project under `/opt/<project>`? | Otherwise installs under `./<project>`. |
-| Secret token *(webhook mode only)* | Leave blank to auto-generate a UUID used to verify `X-Telegram-Bot-Api-Secret-Token`. |
-| Restrict to Telegram IP ranges? *(webhook mode only)* | Adds an nginx allowlist snippet so only Telegram's published IP ranges can reach the endpoint. |
-| Owner chat IDs | **Required.** Comma-separated integers (negatives allowed). Receives startup alerts and owner-only `/start`. |
-| Email for Let's Encrypt *(webhook mode only)* | Used by certbot for renewal notices. |
-| Database choice | `none` (default), `sqlite` (built-in `bun:sqlite` with WAL mode, zero extra deps), or `mariadb` (installs/provisions `mariadb-server` + DB + user). |
-
-## What gets installed on the server
-
-- **Bun** (via the official installer) — copied from `/root/.bun/bin/bun` to `/usr/local/bin/bun` so the unprivileged `systemd` service user can run it under `ProtectHome=true`.
-- **nginx + certbot** *(webhook mode only)* — reverse proxy, shared-domain snippet includes under `/etc/nginx/locations-<domain>/`, Let's Encrypt TLS certificate, and a post-renewal hook at `/etc/letsencrypt/renewal-hooks/post/reload-nginx.sh`.
-- **mariadb-server** *(MariaDB option only)* — provisions database (`utf8mb4_unicode_ci`), user, and privileges idempotently.
-- **Hardened `systemd` service** — `/etc/systemd/system/<project-name>.service` running as a dedicated unprivileged user (`--system --no-create-home --shell /usr/sbin/nologin`) with `NoNewPrivileges=true`, `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=<project-dir>`, and `HOME=<project-dir>`.
-
-## What gets generated in your project folder
-
-```
+```text
 <project-name>/
-├── .env                         # bot token, secret, owner IDs, DEBUG_TG_API, webhook/DB settings (chmod 600)
-├── bot.ts                       # starter bot (Express 5 webhook or long-polling) using custom tg/ wrapper
-├── db.ts                        # DB helper (only if sqlite or mariadb was selected)
-├── data/                        # SQLite database file (sqlite option only)
-├── logs/                        # logs directory (runtime output goes to journald)
+├── .env                        # chmod 600 (loaded natively via Bun.env)
+├── bot.ts                      # Entry point (webhook/polling, commands, menu button, graceful shutdown)
+├── config.ts                   # Typed Bun.env loader & validator
+├── router.ts                   # Starter update router (/start, /help, /app, callbacks, web_app_data)
+├── server.ts                   # Native Bun.serve() server (webhook mode only)
+├── db.ts                       # Native bun:sqlite OR Bun.SQL MariaDB (optional)
+├── miniapp/                    # Optional Telegram Mini App (when enabled)
+│   ├── api.ts                  # /api/health, /api/me, /api/action (HMAC-SHA256 initData verified)
+│   └── public/
+│       ├── index.html
+│       ├── styles.css
+│       └── app.js
 ├── scripts/
-│   ├── webhook-manage.sh        # info | set | delete | test (webhook mode only)
-│   └── update-tgapi.sh          # re-copies templates/templateBun/tg/*.ts and restarts service
-├── tg/                          # custom modular Telegram Bot API wrapper (copied from templates/templateBun/tg/)
-│   ├── tgApi.ts                 # TelegramAPI facade class + type re-exports
-│   ├── httpClient.ts            # fetch wrapper, 429 retry, benign 400 swallow, network backoff, logging
-│   ├── messaging.ts             # messages, rich messages, media, reactions, edits, callbacks, invoices
-│   ├── files.ts                 # getFile, forwarded checks, file extraction/detection, downloadFile
-│   ├── chatInfo.ts              # getMe/cached username, invite links, membership, chat metadata
-│   ├── webhook.ts               # getUpdates, setWebhook, deleteWebhook
-│   ├── mixin.ts                 # prototype mixin composition helper
-│   └── types.ts                 # shared TypeScript interfaces
-├── handlers/
-│   ├── commands/                # .gitkeep
-│   ├── callbacks/               # .gitkeep
-│   └── events/                  # .gitkeep
-├── middlewares/                 # .gitkeep
-├── services/                    # .gitkeep
-├── models/                      # .gitkeep
-├── utils/                       # .gitkeep
-├── config/                      # .gitkeep
-├── package.json                 # Bun scripts (start, dev) and minimal dependencies
-├── tsconfig.json                # IDE / optional tsc --noEmit support (ignored by Bun at runtime)
+│   ├── webhook-manage.ts       # Pure Bun CLI: info | set | delete | test | me | menu [set]
+│   └── update-tgapi.sh         # Syncs templates/templateBun/tg/*.ts & restarts systemd
+├── tg/                         # Modular Telegram Bot API 10.5 wrapper (zero deps)
+│   ├── tgApi.ts                # TelegramAPI facade + re-exports
+│   ├── httpClient.ts           # Timeout, auto FormData, 429 retry, benign 400 swallow, TelegramApiError
+│   ├── messaging.ts            # Messages, drafts, rich messages, widgets, media, ephemeral, edits, queries
+│   ├── chatInfo.ts             # BotFullInfo, setMySettings, commands, menu button, chats, topics, business
+│   ├── payments.ts             # Invoices, Telegram Stars, subscriptions, Gifts
+│   ├── files.ts                # getFile, forward_origin detection, Bun.write downloads
+│   ├── webhook.ts              # ALL_ALLOWED_UPDATES (29), getUpdates, setWebhook, getWebhookInfo
+│   ├── miniapp.ts              # validateInitData (HMAC-SHA256) & validateInitDataThirdParty (Ed25519)
+│   ├── keyboards.ts            # InlineKeyboard, ReplyKeyboard, removeKeyboard, forceReply
+│   ├── mixin.ts                # Prototype mixin helper
+│   └── types.ts                # Pure TypeScript definitions (Bot API 10.5)
+├── handlers/{commands,callbacks,events}/.gitkeep
+├── middlewares/.gitkeep
+├── services/.gitkeep
+├── models/.gitkeep
+├── utils/.gitkeep
+├── config/.gitkeep
+├── data/                       # SQLite DB (sqlite mode only)
+├── logs/                       # journald holds runtime logs
+├── package.json                # Zero runtime deps; devDependencies: @types/bun
+├── tsconfig.json               # Official Bun 1.5 config
 └── .gitignore
 ```
 
-The generated `bot.ts` uses the lightweight custom `tg/` raw Bot API wrapper (instead of a heavy framework like Telegraf) so it adapts quickly to upstream Telegram Bot API changes. It validates required env vars on startup, notifies all owner chat IDs, logs incoming updates, handles owner-only `/start`, and acks callback queries automatically.
-
-## After installation
-
-### Service management (systemd)
+## Day-to-Day Commands
 
 ```bash
-systemctl status <project-name>          # check service status
-journalctl -u <project-name> -f          # tail live logs
-systemctl restart <project-name>         # restart after editing bot.ts or modules
+# Service supervision
+systemctl status <project>
+journalctl -u <project> -f
+systemctl restart <project>
+
+# Webhook, Bot & Mini App management (inside /opt/<project>)
+bun run check                   # Bun 1.5 native TypeScript type check
+bun run webhook:info            # getWebhookInfo
+bun run webhook:set             # setWebhook (all 29 Bot API 10.5 updates)
+bun run webhook:delete          # deleteWebhook
+bun run webhook:me              # getMe (BotFullInfo)
+bun run webhook:menu            # getChatMenuButton (or: bun run scripts/webhook-manage.ts menu set)
+bun run webhook:test            # Signed POST to live webhook URL
+
+# Sync latest tg/ Bot API 10.5 wrapper from repo
+sudo /opt/<project>/scripts/update-tgapi.sh
+
+# Uninstall completely
+sudo bash /opt/tgwebhooksetup/bun-webhook-uninstall.sh <project>
+# Non-interactive (also drop MariaDB DB/users if applicable):
+sudo bash /opt/tgwebhooksetup/bun-webhook-uninstall.sh <project> --yes --drop-db
 ```
 
-Bun executes `.ts` files directly — there is no compile/build step before restarting.
-
-### Managing the webhook (webhook mode only)
+## Development & Tests
 
 ```bash
-./scripts/webhook-manage.sh info         # show current webhook status (getWebhookInfo)
-./scripts/webhook-manage.sh set          # (re)register webhook URL, secret, and allowed_updates
-./scripts/webhook-manage.sh delete       # remove webhook (e.g. before switching to polling)
-./scripts/webhook-manage.sh test         # POST a test update directly to the webhook endpoint
+bun install
+bun check        # Type-check cli/, tg/, starter/, tests/
+bun test         # Deterministic unit tests (initData, keyboards, HTTP client, Nginx parser)
 ```
 
-### Updating the `tg/` Bot API wrapper
+### Branching Workflow
 
-After pulling updates to `/opt/tgwebhooksetup`, sync the latest `templates/templateBun/tg/*.ts` modules into an existing bot project and restart its service:
-
-```bash
-sudo /opt/<project-name>/scripts/update-tgapi.sh
-```
-
-### Adding another bot on the same domain
-
-Re-run `sudo bash bun-webhook-setup.sh` with a different project name and the same domain. The installer detects the existing nginx server block, appends a new snippet under `/etc/nginx/locations-<domain>/<project-name>.conf`, and reloads nginx without disturbing existing bots.
-
-## Uninstalling a project
-
-```bash
-sudo bash bun-webhook-uninstall.sh <project-name>
-```
-
-The uninstaller asks you to re-type the project name to confirm, then removes in order:
-
-1. The `systemd` service (stop, disable, remove unit file, `daemon-reload`, `reset-failed`).
-2. The Telegram webhook (best-effort `deleteWebhook` call if `.env` contains a token).
-3. The nginx location snippet and IP-allowlist snippet — and if no other projects remain on that domain, offers to remove the entire server block.
-4. The MariaDB database and user, if applicable (asks before dropping).
-5. The project directory (`.env`, `data/`, `logs/`, source files).
-6. The dedicated system user and group.
-
-It intentionally leaves nginx, certbot, Bun, `mariadb-server`, and Let's Encrypt certificates untouched. To remove an unused certificate manually:
-
-```bash
-certbot delete --cert-name <your-domain>
-```
-
-## Re-running safely
-
-- Database provisioning uses `CREATE DATABASE IF NOT EXISTS` / `CREATE USER IF NOT EXISTS`.
-- nginx include-directory wiring checks for an existing `include` directive before adding one.
-- Existing server blocks for a domain are reused rather than overwritten.
-
-## Troubleshooting
-
-- **Certbot fails** — the script exits rather than continuing without TLS, since Telegram requires HTTPS for webhooks. Fix DNS/firewall and re-run.
-- **Port already in use** — leave the port prompt blank to auto-pick a free port on `127.0.0.1`.
-- **Webhook not receiving updates** — run `./scripts/webhook-manage.sh info`, then inspect `journalctl -u <project-name> -f`.
-- **Verbose Telegram API logs** — set `DEBUG_TG_API=1` in `.env` and restart the service. Leave `0` for compact steady-state logs (empty `getUpdates` polls are silent).
-- **MariaDB password** — auto-generated and saved only in `.env` (`chmod 600`).
-- **CRLF line ending errors on Linux** — `.gitattributes` enforces LF (`\n`) for all `.sh`, `.ts`, `.json`, and `.md` files.
-
-## Development & Branching Workflow
-
-- **`dev`** is the active development branch. All changes, refactors, and script updates are made and tested here first.
-- **`main`** is the stable release branch. Changes are merged (fast-forward) from `dev` into `main` **only after** they are tested and verified.
+- **`dev`**: active development, refactors, and testing.
+- **`main`**: stable release branch — fast-forward merge from `dev` only after verification.
