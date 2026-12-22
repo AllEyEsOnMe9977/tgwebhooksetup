@@ -1021,6 +1021,6 @@ echo "Database: $DB_TYPE"
 if [[ "$DB_TYPE" == "mariadb" ]]; then
   echo "  DB name: $DB_NAME  DB user: $DB_USER  (password saved in .env)"
 elif [[ "$DB_TYPE" == "sqlite" ]]; then
-  echo "  DB file: $PROJECT_DIR/data/${PROJECT_NAME}.sqlite3 (node:sqlite)"
+  echo "  DB file: $PROJECT_DIR/data/${PROJECT_NAME}.sqlite3 (bun:sqlite)"
 fi
 echo "Service:  systemctl status ${PROJECT_NAME} | journalctl -u ${PROJECT_NAME} -f | systemctl restart ${PROJECT_NAME}"
