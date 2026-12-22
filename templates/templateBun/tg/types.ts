@@ -568,46 +568,141 @@ export interface ValidatedInitData {
   params: Record<string, string>;
 }
 
-// ===== Rich Messages (Bot API 10.1 – 10.5) =====
+// ===== Rich Messages (Telegram Bot API 10.1 – 10.5 Official Spec) =====
 
-export interface RichTextButton {
-  text: string;
+export interface RichTextBold { type: 'bold'; text: RichText }
+export interface RichTextItalic { type: 'italic'; text: RichText }
+export interface RichTextUnderline { type: 'underline'; text: RichText }
+export interface RichTextStrikethrough { type: 'strikethrough'; text: RichText }
+export interface RichTextSpoiler { type: 'spoiler'; text: RichText }
+export interface RichTextSubscript { type: 'subscript'; text: RichText }
+export interface RichTextSuperscript { type: 'superscript'; text: RichText }
+export interface RichTextMarked { type: 'marked'; text: RichText }
+export interface RichTextCode { type: 'code'; text: RichText }
+export interface RichTextDateTime {
+  type: 'date_time';
+  text: RichText;
+  unix_time: number;
+  date_time_format?: string;
+}
+export interface RichTextTextMention { type: 'text_mention'; text: RichText; user: User }
+export interface RichTextCustomEmoji {
+  type: 'custom_emoji';
+  custom_emoji_id: string;
+  alternative_text: string;
+}
+export interface RichTextMathematicalExpression { type: 'mathematical_expression'; expression: string }
+export interface RichTextUrl { type: 'url'; text: RichText; url: string }
+export interface RichTextEmailAddress { type: 'email_address'; text: RichText; email_address: string }
+export interface RichTextPhoneNumber { type: 'phone_number'; text: RichText; phone_number: string }
+export interface RichTextBankCardNumber { type: 'bank_card_number'; text: RichText; bank_card_number: string }
+export interface RichTextTonAddress { type: 'ton_address'; text: RichText; address: string }
+export interface RichTextMention { type: 'mention'; text: RichText; username: string }
+export interface RichTextHashtag { type: 'hashtag'; text: RichText; hashtag: string }
+export interface RichTextCashtag { type: 'cashtag'; text: RichText; cashtag: string }
+export interface RichTextBotCommand { type: 'bot_command'; text: RichText; bot_command: string }
+export interface RichTextAnchor { type: 'anchor'; name: string }
+export interface RichTextAnchorLink { type: 'anchor_link'; text: RichText; anchor_name: string }
+export interface RichTextReference { type: 'reference'; text: RichText; name: string }
+export interface RichTextReferenceLink { type: 'reference_link'; text: RichText; reference_name: string }
+export interface RichTextButtonInline { type: 'button'; button: RichMessageButton }
+
+export type RichText =
+  | string
+  | RichText[]
+  | RichTextBold
+  | RichTextItalic
+  | RichTextUnderline
+  | RichTextStrikethrough
+  | RichTextSpoiler
+  | RichTextDateTime
+  | RichTextTextMention
+  | RichTextSubscript
+  | RichTextSuperscript
+  | RichTextMarked
+  | RichTextCode
+  | RichTextCustomEmoji
+  | RichTextMathematicalExpression
+  | RichTextUrl
+  | RichTextEmailAddress
+  | RichTextPhoneNumber
+  | RichTextBankCardNumber
+  | RichTextTonAddress
+  | RichTextMention
+  | RichTextHashtag
+  | RichTextCashtag
+  | RichTextBotCommand
+  | RichTextButtonInline
+  | RichTextAnchor
+  | RichTextAnchorLink
+  | RichTextReference
+  | RichTextReferenceLink;
+
+export interface RichMessageButton {
+  text: RichText;
   style?: 'primary' | 'success' | 'danger' | 'link';
   url?: string;
   callback_data?: string;
+  web_app?: WebAppInfo;
+  login_url?: { url: string; forward_text?: string; bot_username?: string; request_write_access?: boolean };
+  switch_inline_query?: string;
+  switch_inline_query_current_chat?: string;
+  switch_inline_query_chosen_chat?: Record<string, boolean>;
+  copy_text?: CopyTextButton;
+  disabled?: DisabledButton;
 }
 
-export interface RichTableCell {
-  type: 'text';
-  text: string | { type: 'button'; button: RichTextButton };
+/** Backwards-compatible alias for `RichMessageButton`. */
+export type RichTextButton = RichMessageButton;
+
+export interface RichBlockCaption {
+  text: RichText;
+  credit?: RichText;
 }
 
-export interface RichBlockPhoto {
-  type: 'photo';
-  photo: { type: 'photo'; media: string } | string;
-  caption?: string;
+export interface RichBlockTableCell {
+  text?: RichText;
+  is_header?: true;
+  colspan?: number;
+  rowspan?: number;
+  align?: 'left' | 'center' | 'right';
+  valign?: 'top' | 'middle' | 'bottom';
 }
+
+/** Backwards-compatible alias for `RichBlockTableCell`. */
+export type RichTableCell = RichBlockTableCell;
+
+export interface InputRichBlockListItem {
+  blocks: InputRichBlock[];
+  has_checkbox?: true;
+  is_checked?: true;
+  value?: number;
+  type?: 'a' | 'A' | 'i' | 'I' | '1';
+}
+
+/** Backwards-compatible alias for `InputRichBlockListItem`. */
+export type RichBlockListItem = InputRichBlockListItem;
 
 export interface RichBlockParagraph {
   type: 'paragraph';
-  text: string;
+  text: RichText;
 }
 
 export interface RichBlockSectionHeading {
-  type: 'section_heading';
-  text: string;
-  level?: number;
+  type: 'heading';
+  text: RichText;
+  size: 1 | 2 | 3 | 4 | 5 | 6;
 }
 
 export interface RichBlockPreformatted {
-  type: 'preformatted';
-  text: string;
+  type: 'pre';
+  text: RichText;
   language?: string;
 }
 
 export interface RichBlockFooter {
   type: 'footer';
-  text: string;
+  text: RichText;
 }
 
 export interface RichBlockDivider {
@@ -624,82 +719,126 @@ export interface RichBlockAnchor {
   name: string;
 }
 
-export interface RichBlockListItem {
-  text: string;
-  label?: string;
-  blocks?: InputRichBlock[];
-}
-
 export interface RichBlockList {
   type: 'list';
-  items: RichBlockListItem[];
-  is_ordered?: boolean;
+  items: InputRichBlockListItem[];
 }
 
-export interface RichBlockQuotation {
-  type: 'block_quotation' | 'pull_quotation';
-  text: string;
-  credit?: string;
+export interface RichBlockBlockQuotation {
+  type: 'blockquote';
+  blocks: InputRichBlock[];
+  credit?: RichText;
 }
 
-/** Bot API 10.5: expandable block quotation holds `blocks`; `text` kept optional for legacy callers. */
 export interface RichBlockExpandableBlockquote {
-  type: 'expandable_blockquote' | 'expandable_block_quotation';
-  blocks?: InputRichBlock[];
-  text?: string;
+  type: 'expandable_blockquote';
+  blocks: InputRichBlock[];
+  credit?: RichText;
 }
+
+export interface RichBlockPullQuotation {
+  type: 'pullquote';
+  text: RichText;
+  credit?: RichText;
+}
+
+export type RichBlockQuotation = RichBlockBlockQuotation | RichBlockPullQuotation;
+
+export interface RichBlockCollage {
+  type: 'collage';
+  blocks: InputRichBlock[];
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockSlideshow {
+  type: 'slideshow';
+  blocks: InputRichBlock[];
+  caption?: RichBlockCaption;
+}
+
+export type RichBlockMediaCollection = RichBlockCollage | RichBlockSlideshow;
 
 export interface RichBlockTable {
   type: 'table';
-  is_bordered?: boolean;
-  is_striped?: boolean;
-  is_compact?: boolean;
-  cells: RichTableCell[][];
+  cells: RichBlockTableCell[][];
+  is_bordered?: true;
+  is_striped?: true;
+  is_compact?: true;
+  caption?: RichText;
 }
 
 export interface RichBlockDetails {
   type: 'details';
-  title: string;
+  summary: RichText;
   blocks: InputRichBlock[];
-  is_open?: boolean;
-}
-
-export interface RichBlockMediaCollection {
-  type: 'collage' | 'slideshow';
-  media: Array<{ type: string; media: string; caption?: string }>;
+  is_open?: true;
 }
 
 export interface RichBlockMap {
   type: 'map';
-  latitude: number;
-  longitude: number;
+  location: { latitude: number; longitude: number };
   zoom?: number;
-}
-
-export interface RichBlockSingleMedia {
-  type: 'animation' | 'audio' | 'video' | 'voice_note';
-  media: string;
-  caption?: string;
-}
-
-export interface RichBlockThinking {
-  type: 'thinking';
-  text: string;
+  width?: number;
+  height?: number;
+  caption?: RichBlockCaption;
 }
 
 export interface RichBlockButtons {
   type: 'buttons';
+  buttons: RichMessageButton[];
   align?: 'left' | 'center' | 'right';
-  buttons: Array<{
-    text: string;
-    url?: string;
-    callback_data?: string;
-    style?: string;
-  }>;
+}
+
+export interface RichBlockPhoto {
+  type: 'photo';
+  photo: { type: 'photo'; media: string; has_spoiler?: boolean };
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockVideo {
+  type: 'video';
+  video: { type: 'video'; media: string; has_spoiler?: boolean };
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockAnimation {
+  type: 'animation';
+  animation: { type: 'animation'; media: string; has_spoiler?: boolean };
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockAudio {
+  type: 'audio';
+  audio: { type: 'audio'; media: string };
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockVoiceNote {
+  type: 'voice_note';
+  voice_note: { type: 'voice_note'; media: string; duration?: number };
+  caption?: RichBlockCaption;
+}
+
+export interface RichBlockDocument {
+  type: 'document';
+  document: { type: 'document'; media: string };
+  caption?: RichBlockCaption;
+}
+
+export type RichBlockSingleMedia =
+  | RichBlockAnimation
+  | RichBlockAudio
+  | RichBlockVideo
+  | RichBlockVoiceNote
+  | RichBlockDocument;
+
+/** Only valid inside `sendRichMessageDraft`. */
+export interface RichBlockThinking {
+  type: 'thinking';
+  text: RichText;
 }
 
 export type InputRichBlock =
-  | RichBlockPhoto
   | RichBlockParagraph
   | RichBlockSectionHeading
   | RichBlockPreformatted
@@ -708,25 +847,34 @@ export type InputRichBlock =
   | RichBlockMathematicalExpression
   | RichBlockAnchor
   | RichBlockList
-  | RichBlockQuotation
+  | RichBlockBlockQuotation
   | RichBlockExpandableBlockquote
+  | RichBlockPullQuotation
+  | RichBlockCollage
+  | RichBlockSlideshow
   | RichBlockTable
   | RichBlockDetails
-  | RichBlockMediaCollection
   | RichBlockMap
-  | RichBlockSingleMedia
-  | RichBlockThinking
-  | RichBlockButtons;
+  | RichBlockButtons
+  | RichBlockPhoto
+  | RichBlockVideo
+  | RichBlockAnimation
+  | RichBlockAudio
+  | RichBlockVoiceNote
+  | RichBlockDocument
+  | RichBlockThinking;
 
 export interface InputRichMessageMedia {
-  type: string;
-  media: string;
-  [key: string]: unknown;
+  /** 1-64 chars `[A-Za-z0-9_-]` referenced via `tg://<kind>?id=<id>`. */
+  id: string;
+  media: Record<string, unknown>;
 }
 
 export interface InputRichMessage {
   blocks?: InputRichBlock[];
-  markdown?: string;
   html?: string;
+  markdown?: string;
   media?: InputRichMessageMedia[];
+  is_rtl?: boolean;
+  skip_entity_detection?: boolean;
 }
