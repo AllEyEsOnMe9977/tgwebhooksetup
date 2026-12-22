@@ -6,7 +6,8 @@
 |---|---|
 | `bun-webhook-setup.sh` | Thin Bash bootstrapper: installs/upgrades latest Bun (copies binary to `/usr/local/bin/bun`), then runs `bun run cli/setup.ts` |
 | `bun-webhook-uninstall.sh` | Thin Bash bootstrapper: runs `bun run cli/uninstall.ts` for symmetric teardown |
-| `cli/setup.ts` | Modular Bun + TypeScript installer (interactive **and** `--non-interactive` flags) |
+| `cli/setup.ts` | Modular Bun + TypeScript installer (interactive, `--non-interactive`, `--list`, `--force`, `--skip-token-verify`) |
+| `cli/list.ts` | Fleet dashboard listing all managed bots (status, mode, port, domain/Mini App, DB, memory) |
 | `cli/uninstall.ts` | Symmetric teardown (systemd, Telegram `deleteWebhook`, Nginx snippet/include/auto-site, MariaDB DB & users, dir, system user) |
 
 ## Highlights (v2.0 — Bun 1.5 & Telegram Bot API 10.5)
@@ -28,6 +29,15 @@
   - Scaffolds mobile-first Mini App frontend (`miniapp/public/{index.html,styles.css,app.js}`) respecting Bot API 8.0+ safe-area insets + authenticated backend API (`miniapp/api.ts`)
   - Auto-configures Telegram's chat menu button (`setChatMenuButton`) and `/app` command
 - **Proper brace-depth Nginx parser** (`cli/lib/nginx.ts`) supporting marker comments, `location / { return 404; }`, and Certbot-style configs where `listen 443` sits at the bottom of the server block, with symmetric cleanup and collision checks.
+- **Production-grade auto-setup & fleet control**:
+  - Live `getMe` token preflight check before modifying Nginx/DB/systemd (with bot `@username` default project name suggestion)
+  - Skips `apt-get update` when required packages are already installed (`dpkg -s`)
+  - Overwrite guard (`--force` required if `.env` already exists)
+  - Post-start health probe (`http://127.0.0.1:<port>/health` or `systemctl is-active`)
+  - Fleet inspector: `sudo bash bun-webhook-setup.sh --list`
+- **Built-in Docs & AI Bot-Factory Skill**:
+  - Every generated project includes **`AGENTS.md`**, **`docs/TG_API.md`** (Bot API 10.5 wrapper + all 24 Rich Message blocks), and **`docs/MINIAPP.md`** (routing, CSP, `initData` auth & smoke tests), synced automatically by `scripts/update-tgapi.sh`.
+  - Ships with dual-synced **`tg-bot-factory`** AI skill (`.agents/skills/tg-bot-factory/SKILL.md`) for fast client bot & Mini App creation across marketing, e-commerce/Stars, AI streaming, Rich publishing, and personal utility archetypes.
 - **Built-in Bun 1.5 tooling**: `bun check`, `bun test`, `bun lint`, `bun fmt`, `@types/bun`.
 
 ## Prerequisites
@@ -67,13 +77,20 @@ sudo bash bun-webhook-setup.sh --non-interactive \
   --opt --db mariadb
 ```
 
-Run `sudo bash bun-webhook-setup.sh --help` for all flags (`--port`, `--webhook-path`, `--secret`, `--tg-ips`, `--owners`, `--email`, `--no-miniapp`, `--no-menu-button`, `--db-name`, `--db-user`, `--upgrade-bun`, etc.).
+# Inspect all deployed bots on the server
+sudo bash bun-webhook-setup.sh --list
+
+Run `sudo bash bun-webhook-setup.sh --help` for all flags (`--port`, `--webhook-path`, `--secret`, `--tg-ips`, `--owners`, `--email`, `--no-miniapp`, `--no-menu-button`, `--db-name`, `--db-user`, `--force`, `--skip-token-verify`, `--list`, `--upgrade-bun`, etc.).
 
 ## Generated Project Layout
 
 ```text
 <project-name>/
 ├── .env                        # chmod 600 (loaded natively via Bun.env)
+├── AGENTS.md                   # Project-specific AI agent guide (paths, endpoints, commands)
+├── docs/
+│   ├── TG_API.md               # Organized Bot API 10.5 wrapper & Rich Messages reference
+│   └── MINIAPP.md              # Mini App architecture, CSP, initData auth & smoke tests
 ├── bot.ts                      # Entry point (webhook/polling, commands, menu button, graceful shutdown)
 ├── config.ts                   # Typed Bun.env loader & validator
 ├── router.ts                   # Starter update router (/start, /help, /app, callbacks, web_app_data)
@@ -123,6 +140,7 @@ systemctl restart <project>
 
 # Webhook, Bot & Mini App management (inside /opt/<project>)
 bun run check                   # Bun 1.5 native TypeScript type check
+bun run webhook:status          # Combined local /health + getMe + webhook + menu button check
 bun run webhook:info            # getWebhookInfo
 bun run webhook:set             # setWebhook (all 29 Bot API 10.5 updates)
 bun run webhook:delete          # deleteWebhook

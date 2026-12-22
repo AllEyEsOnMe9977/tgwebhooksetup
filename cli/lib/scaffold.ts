@@ -90,8 +90,68 @@ function unwrapSection(source: string, tag: string): string {
   return source.replace(re, '');
 }
 
+export function buildAgentsMd(cfg: ScaffoldConfig): string {
+  const lines = [
+    `# AGENTS.md — ${cfg.project}`,
+    '',
+    'This Telegram bot project was scaffolded with **tgwebhooksetup v2.0 (Bun 1.5 + Bot API 10.5)**.',
+    'Zero external runtime dependencies: native `Bun.env`, `Bun.serve()`, `bun:sqlite` / `Bun.SQL`, `Bun.write()`.',
+    '',
+    '## Runtime & Paths',
+    `- **Project dir:** \`${cfg.projectDir}\``,
+    `- **Systemd unit:** \`${cfg.project}.service\` (\`systemctl status|restart ${cfg.project}\`, \`journalctl -u ${cfg.project} -f\`)`,
+    `- **Mode:** \`${cfg.botMode}\``,
+    `- **Database:** \`${cfg.dbType}\`${cfg.dbType === 'sqlite' ? ` (\`./data/${cfg.project}.sqlite3\`, WAL mode)` : cfg.dbType === 'mariadb' ? ` (\`${cfg.dbName}\` via native \`Bun.SQL\`)` : ''}`,
+  ];
+
+  if (cfg.botMode === 'webhook') {
+    lines.push(
+      `- **Local health:** \`http://127.0.0.1:${cfg.port}/health\``,
+      `- **Webhook URL:** \`${cfg.webhookDomain}${cfg.webhookPath}\``
+    );
+    if (cfg.miniappEnabled) {
+      lines.push(
+        `- **Mini App URL:** \`${cfg.webhookDomain}${cfg.miniappPath}/\``,
+        `- **Mini App API:** \`${cfg.webhookDomain}${cfg.miniappPath}/api/*\` (HMAC-SHA256 \`initData\` auth)`
+      );
+    }
+  }
+
+  lines.push(
+    '',
+    '## Read Before Editing',
+    '- `docs/TG_API.md` — Bot API 10.5 wrapper reference (`tg/tgApi.ts`, Rich Messages, Drafts, Stars, Keyboards, `initData`)',
+    ...(cfg.miniappEnabled ? ['- `docs/MINIAPP.md` — Mini App routing, CSP, `initData` auth, file upload & smoke-test guide'] : []),
+    '',
+    '## Layout',
+    '- `bot.ts` — entry point (config, commands, menu button, webhook/polling, shutdown)',
+    '- `config.ts` — typed `Bun.env` loader',
+    '- `router.ts` — update routing (put feature handlers under `handlers/{commands,callbacks,events}/` & logic in `services/`)',
+    ...(cfg.botMode === 'webhook' ? ['- `server.ts` — native `Bun.serve()` HTTP server'] : []),
+    ...(cfg.dbType !== 'none' ? ['- `db.ts` — database connection & repositories'] : []),
+    ...(cfg.miniappEnabled ? ['- `miniapp/api.ts` & `miniapp/public/` — authenticated Mini App backend & UI'] : []),
+    '- `tg/*.ts` — flat Bot API 10.5 wrapper (sync upstream with `scripts/update-tgapi.sh`)',
+    '',
+    '## Verification Commands',
+    '```bash',
+    'bun check                  # Type-check all .ts files (must report 0 errors)',
+    `systemctl restart ${cfg.project} && systemctl is-active ${cfg.project}`,
+    ...(cfg.botMode === 'webhook' ? ['bun run webhook:status     # Local /health + getMe + webhook + menu button'] : []),
+    `journalctl -u ${cfg.project} -n 30 --no-pager`,
+    '```',
+    '',
+    '## Rules',
+    '- Keep `.env` at `chmod 600`; never print or commit `TELEGRAM_BOT_TOKEN`.',
+    '- Always verify `initData` on Mini App API endpoints and check `getChatMember` admin rights for channel/group actions.',
+    '- Keep file ownership set to `' + cfg.project + ':' + cfg.project + '` after editing as root.',
+    ''
+  );
+  return lines.join('\n');
+}
+
 export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
   const tgSrc = resolve(cfg.repoRoot, 'templates', 'templateBun', 'tg');
+  const docsSrc = resolve(cfg.repoRoot, 'templates', 'templateBun', 'docs');
   const starterSrc = resolve(cfg.repoRoot, 'templates', 'templateBun', 'starter');
 
   if (!existsSync(join(tgSrc, 'tgApi.ts'))) {
@@ -117,6 +177,7 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
     'logs',
     'scripts',
     'tg',
+    'docs',
   ];
   if (cfg.dbType === 'sqlite') dirs.push('data');
   if (cfg.miniappEnabled) dirs.push('miniapp/public');
@@ -124,7 +185,7 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
   for (const d of dirs) {
     const full = join(cfg.projectDir, d);
     mkdirSync(full, { recursive: true });
-    if (!['logs', 'scripts', 'tg', 'data', 'miniapp/public'].includes(d)) {
+    if (!['logs', 'scripts', 'tg', 'docs', 'data', 'miniapp/public'].includes(d)) {
       const keep = join(full, '.gitkeep');
       if (!existsSync(keep)) writeFileSync(keep, '');
     }
@@ -136,6 +197,18 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
     copyFileSync(join(tgSrc, file), join(cfg.projectDir, 'tg', file));
     chmodSync(join(cfg.projectDir, 'tg', file), 0o640);
   }
+
+  // Copy organized Bot API 10.5 & Mini App docs
+  if (existsSync(docsSrc)) {
+    for (const file of readdirSync(docsSrc)) {
+      if (!file.endsWith('.md')) continue;
+      copyFileSync(join(docsSrc, file), join(cfg.projectDir, 'docs', file));
+      chmodSync(join(cfg.projectDir, 'docs', file), 0o644);
+    }
+  }
+
+  // Generate project-specific AGENTS.md for instant AI agent orientation
+  writeFileSync(join(cfg.projectDir, 'AGENTS.md'), buildAgentsMd(cfg), { mode: 0o644 });
 
   // Copy starter TypeScript files
   copyFileSync(join(starterSrc, 'config.ts'), join(cfg.projectDir, 'config.ts'));
@@ -193,12 +266,13 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
   // Write .env (chmod 600)
   writeFileSync(join(cfg.projectDir, '.env'), buildEnvContent(cfg), { mode: 0o600 });
 
-  // Write update-tgapi.sh helper (preserves repo sync contract)
+  // Write update-tgapi.sh helper (syncs tg/*.ts + docs/*.md and restarts systemd)
   const updateScript = `#!/usr/bin/env bash
-# Re-copies templates/templateBun/tg/*.ts into this project and restarts systemd.
+# Re-copies templates/templateBun/tg/*.ts (and docs/*.md) into this project and restarts systemd.
 set -euo pipefail
 
 TG_SRC_DIR="${tgSrc}"
+DOCS_SRC_DIR="${docsSrc}"
 DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")"/.. && pwd)"
 SERVICE="${cfg.project}"
 
@@ -208,6 +282,13 @@ echo "[INFO] Copying $TG_SRC_DIR/*.ts -> $DIR/tg/"
 cp -f "$TG_SRC_DIR"/*.ts "$DIR/tg/"
 chmod 640 "$DIR/tg"/*.ts
 chown "$SERVICE:$SERVICE" "$DIR/tg"/*.ts 2>/dev/null || true
+
+if [[ -d "$DOCS_SRC_DIR" ]]; then
+  mkdir -p "$DIR/docs"
+  cp -f "$DOCS_SRC_DIR"/*.md "$DIR/docs/"
+  chmod 644 "$DIR/docs"/*.md
+  chown "$SERVICE:$SERVICE" "$DIR/docs"/*.md 2>/dev/null || true
+fi
 
 echo "[INFO] Restarting service: $SERVICE"
 systemctl restart "$SERVICE"
@@ -231,6 +312,7 @@ systemctl --no-pager status "$SERVICE" | head -n 10
     scripts['webhook:test'] = 'bun run scripts/webhook-manage.ts test';
     scripts['webhook:me'] = 'bun run scripts/webhook-manage.ts me';
     scripts['webhook:menu'] = 'bun run scripts/webhook-manage.ts menu';
+    scripts['webhook:status'] = 'bun run scripts/webhook-manage.ts status';
   }
 
   writeFileSync(

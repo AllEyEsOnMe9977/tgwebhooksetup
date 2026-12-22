@@ -1,6 +1,8 @@
 // cli/setup.ts — Interactive & non-interactive Bun 1.5 Telegram Bot + Mini App installer.
 
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { listManagedBots, printFleetTable } from './list';
 import { getBoolFlag, getStringFlag, hasFlag, parseArgs } from './lib/args';
 import { provisionMariaDb } from './lib/db';
 import { configureNginxSite } from './lib/nginx';
@@ -13,6 +15,8 @@ import {
   pickFreePort,
   randSuffix,
   resolveBunBinary,
+  verifyBotToken,
+  waitForServiceHealth,
 } from './lib/sys';
 import { installAndStartService } from './lib/systemd';
 import {
@@ -58,6 +62,9 @@ Options:
   --db <none|sqlite|mariadb> Database backend (default: none)
   --db-name <name>          MariaDB database name
   --db-user <name>          MariaDB username
+  --list                    List all tgwebhooksetup-managed bots & exit
+  --force                   Allow overwriting an existing project directory
+  --skip-token-verify       Skip live Telegram getMe token check
   --upgrade-bun             Upgrade Bun to the latest release before setup
   --help, -h                Show this help text
 `);
@@ -70,11 +77,18 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (hasFlag(args, 'list')) {
+    printFleetTable(await listManagedBots());
+    return;
+  }
+
   if (typeof process.getuid === 'function' && process.getuid() !== 0) {
     die('Run as root (use sudo).');
   }
 
   const nonInteractive = hasFlag(args, 'non-interactive');
+  const forceOverwrite = hasFlag(args, 'force');
+  const skipTokenVerify = hasFlag(args, 'skip-token-verify');
   const prompter = new Prompter();
   const repoRoot = resolve(import.meta.dir, '..');
   const bunBin = resolveBunBinary();
@@ -82,12 +96,20 @@ async function main(): Promise<void> {
   try {
     console.log(`\nTelegram Bot & Mini App Setup — Bun ${Bun.version} (${bunBin})`);
 
-    // 1. Collect configuration
+    // 1. Collect & validate bot token live
     let botToken = getStringFlag(args, 'token') ?? '';
     if (!botToken && !nonInteractive) {
       botToken = await prompter.ask('Telegram bot token');
     }
     if (!isValidToken(botToken)) die('Invalid or missing Telegram bot token.');
+
+    let defaultProject = 'telegram-bot';
+    if (!skipTokenVerify) {
+      const me = await verifyBotToken(botToken);
+      msg(`Verified bot: @${me.username} (${me.first_name}, id ${me.id})`);
+      const suggested = me.username.toLowerCase().replace(/[^a-z0-9._-]/g, '-');
+      if (suggested) defaultProject = suggested;
+    }
 
     const modeFlag = (getStringFlag(args, 'mode') ?? '').toLowerCase();
     let botMode: 'webhook' | 'polling' = 'webhook';
@@ -101,8 +123,8 @@ async function main(): Promise<void> {
     let project = getStringFlag(args, 'project') ?? '';
     if (!project) {
       project = nonInteractive
-        ? 'telegram-bot'
-        : await prompter.ask('Project name', 'telegram-bot');
+        ? defaultProject
+        : await prompter.ask('Project name', defaultProject);
     }
     if (!isValidProjectName(project)) {
       die('Project name must contain only letters, numbers, ., _, or -.');
@@ -122,6 +144,12 @@ async function main(): Promise<void> {
     } else {
       const useOpt = await prompter.askYesNo(`Place project under /opt/${project}?`, true);
       projectDir = useOpt ? join('/opt', project) : resolve(process.cwd(), project);
+    }
+
+    if (existsSync(join(projectDir, '.env')) && !forceOverwrite) {
+      die(
+        `Project '${project}' already exists at ${projectDir} (.env found). Pass --force to overwrite or choose another --project.`
+      );
     }
 
     // Webhook & Mini App options
@@ -345,30 +373,34 @@ async function main(): Promise<void> {
 
     step(curStep++, totalSteps, 'Installing & starting hardened systemd service');
     const started = await installAndStartService({ project, projectDir, bunBin });
+    const health = started
+      ? await waitForServiceHealth({ project, port: botMode === 'webhook' ? port : null })
+      : { ok: false, detail: 'systemctl enable --now failed' };
 
     // 3. Summary banner
     console.log('\n============================================================');
-    msg(started ? 'Setup complete — service started!' : 'Setup complete — check service logs.');
+    msg(health.ok ? 'Setup complete — service healthy!' : 'Setup complete — check service health.');
     console.log(`  Project:   ${projectDir}`);
     console.log(`  Runtime:   Bun ${Bun.version} (${bunBin})`);
     console.log(`  Mode:      ${botMode}`);
+    console.log(`  Health:    ${health.ok ? 'OK' : 'FAIL'} (${health.detail.split('\n')[0]})`);
     if (botMode === 'webhook') {
       console.log(`  Webhook:   ${webhookDomain}${webhookPath}`);
-      console.log(`  Health:    http://127.0.0.1:${port}/health`);
       if (miniappEnabled) {
         console.log(`  Mini App:  ${webhookDomain}${miniappPath}/`);
         console.log(`  MA API:    ${webhookDomain}${miniappPath}/api/health`);
       }
-      console.log(`  Manage:    cd ${projectDir} && bun run webhook:info | webhook:me | webhook:menu | webhook:test`);
+      console.log(`  Manage:    cd ${projectDir} && bun run webhook:status | webhook:info | webhook:me | webhook:menu`);
     }
+    console.log(`  Docs:      ${join(projectDir, 'AGENTS.md')} | ${join(projectDir, 'docs', 'TG_API.md')}`);
     console.log(`  Database:  ${dbType}${dbType === 'mariadb' ? ` (${dbName})` : dbType === 'sqlite' ? ` (./data/${project}.sqlite3)` : ''}`);
-    console.log(`  Service:   systemctl status ${project} | journalctl -u ${project} -f`);
+    console.log(`  Fleet:     sudo bash ${join(repoRoot, 'bun-webhook-setup.sh')} --list`);
     console.log(`  Update TG: sudo ${projectDir}/scripts/update-tgapi.sh`);
     console.log(`  Uninstall: sudo bash ${join(repoRoot, 'bun-webhook-uninstall.sh')} ${project}`);
     console.log('============================================================\n');
 
-    if (!started) {
-      warn(`Run 'journalctl -u ${project} -n 50' to inspect startup logs.`);
+    if (!health.ok) {
+      warn(health.detail);
       process.exit(1);
     }
   } finally {

@@ -85,15 +85,18 @@ description: >-
 | :--- | :--- |
 | `bun-webhook-setup.sh` | Thin Bash bootstrapper (deps + Bun 1.5 install/upgrade + copy to `/usr/local/bin/bun` + exec `cli/setup.ts`) |
 | `bun-webhook-uninstall.sh` | Thin Bash bootstrapper (locates Bun + exec `cli/uninstall.ts`) |
-| `cli/setup.ts` | Interactive & `--non-interactive` Bun + TS setup orchestrator |
+| `cli/setup.ts` | Interactive & `--non-interactive` Bun + TS setup orchestrator (`--list`, `--force`, `--skip-token-verify`, live `getMe` preflight, post-start health check) |
+| `cli/list.ts` | Fleet inspector listing all `tgwebhooksetup`-managed systemd bots (status, mode, port, domain/Mini App, DB, memory) |
 | `cli/uninstall.ts` | Symmetric teardown orchestrator |
 | `cli/lib/args.ts` | Zero-dependency CLI flag parser |
 | `cli/lib/ui.ts` | Colored output, readline `Prompter`, validators |
-| `cli/lib/sys.ts` | `Bun.spawn` wrappers, `pickFreePort`/`isPortFree` (`Bun.listen`), `randSuffix`, `genUuid`, apt & system user helpers |
+| `cli/lib/sys.ts` | `Bun.spawn` wrappers, `pickFreePort`/`isPortFree`, fast `dpkg -s` `ensureAptPackages`, `verifyBotToken`, `waitForServiceHealth`, apt & system user helpers |
 | `cli/lib/nginx.ts` | Brace-depth Nginx parser, collision checks, webhook + Mini App snippet writer, Certbot TLS, symmetric cleanup |
 | `cli/lib/db.ts` | MariaDB provisioning & teardown (`localhost` + `127.0.0.1`) |
 | `cli/lib/systemd.ts` | Hardened systemd unit generator, installer & remover |
-| `cli/lib/scaffold.ts` | Project generator, `.env` builder/parser, `update-tgapi.sh` writer |
+| `cli/lib/scaffold.ts` | Project generator, `.env` builder/parser, `buildAgentsMd`, copies `docs/*.md`, writes `update-tgapi.sh` (syncs `tg/*.ts` + `docs/*.md`) |
+| `templates/templateBun/docs/` | Organized `TG_API.md` (Bot API 10.5 + all 24 Rich blocks) and `MINIAPP.md` (routing, CSP, `initData` auth & smoke tests) |
+| `.agents/skills/tg-bot-factory/SKILL.md` | Companion AI agent creation pipeline skill for fast multi-client bot & Mini App building (dual-synced with global copy) |
 | `templates/templateBun/tg/*.ts` | Modular Telegram Bot API 10.5 wrapper (flat files, extensionless imports, zero deps) |
 | `templates/templateBun/starter/` | Type-checked starter project (`config.ts`, `router.ts`, `bot.ts`, `server.ts`, `db.sqlite.ts`, `db.mariadb.ts`, `miniapp/`, `scripts/webhook-manage.ts`) |
 | `tests/tg.test.ts` | Deterministic `bun test` suite (Mini App `initData` HMAC/Ed25519, keyboards, HTTP client, files, Nginx parser) |
@@ -200,3 +203,4 @@ if ($h1 -ne $h2) { throw "Skill copies differ: $h1 vs $h2" }
 | 2026-12-22 | `dev`, `main` | Removed `deno-webhook-setup.sh`, `setupPro.sh`, `templates/{package.json,setWebhook.js,setupRedis.js,src/**}`; updated `bun-webhook-setup.sh`, `.gitignore`, `readme.md`; added `.gitattributes`, `.agents/skills/tgwebhooksetup/SKILL.md` (and global copy) | Cloned locally; stripped all non-Bun (Deno & Node/pm2) scripts and legacy templates; fixed `(bun:sqlite)` typo; added LF `.gitattributes`; rewrote `readme.md`; created dual-synced `tgwebhooksetup` skill. |
 | 2026-12-22 | `dev` | `package.json`, `tsconfig.json`, `.gitattributes`, `bun-webhook-setup.sh`, `bun-webhook-uninstall.sh`, `cli/**`, `templates/templateBun/tg/**`, `templates/templateBun/starter/**`, `tests/tg.test.ts`, `readme.md`, both `SKILL.md` copies | v2.0 rewrite to 100% Bun 1.5 + TypeScript CLI with zero runtime dependencies (`Bun.env`, `Bun.serve()`, `bun:sqlite`, `Bun.SQL` MariaDB, `Bun.write()`). Upgraded `tg/` wrapper to full Telegram Bot API 10.5 (`BotFullInfo`, `setMySettings`, 29 `ALL_ALLOWED_UPDATES`, streaming/rich messages, widgets, ephemeral messages, Stars/Gifts, auto `FormData` upload, fluent keyboards, HMAC-SHA256 & Ed25519 Mini App `initData` validation). Added full Telegram Mini App auto-setup (Nginx WebView-safe route + frontend + authenticated API + `setChatMenuButton`), brace-depth Nginx parser, symmetric uninstall, and unit tests. |
 | 2026-12-22 | `dev`, `main` | `templates/templateBun/tg/types.ts`, both `SKILL.md` copies | Aligned Rich Message TypeScript definitions 100% with official Telegram Bot API 10.5 spec (recursive `RichText` union, `RichMessageButton`, `RichBlockCaption`, `RichBlockTableCell`, `InputRichBlockListItem`, all 24 exact `InputRichBlock` discriminators, `InputRichMessage.{is_rtl,skip_entity_detection,media}`, `InputRichMessageMedia`); fast-forward merged `dev` -> `main` after live verification on 157. |
+| 2026-12-22 | `dev`, `main` | `templates/templateBun/docs/{TG_API,MINIAPP}.md`, `cli/list.ts`, `cli/setup.ts`, `cli/lib/{sys,scaffold}.ts`, `templates/templateBun/starter/{server.ts,scripts/webhook-manage.ts}`, `package.json`, `readme.md`, `tests/tg.test.ts`, `.agents/skills/tg-bot-factory/SKILL.md` (and global), both `tgwebhooksetup/SKILL.md` copies | Added organized Bot API 10.5 & Mini App docs (copied into every project and synced by `update-tgapi.sh`), auto-generated project `AGENTS.md`, `cli/list.ts` fleet dashboard (`--list`), live `getMe` token preflight, fast `dpkg -s` apt skip, overwrite guard (`--force`), post-start `/health` probe, `12 MB` `Bun.serve` body limit, `webhook:status` command, unit tests for `buildAgentsMd`/`buildEnvContent`, and dual-synced `tg-bot-factory` AI bot-building pipeline skill. |

@@ -42,6 +42,7 @@ export function startWebhookServer(
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: config.port,
+    maxRequestBodySize: 12 * 1024 * 1024,
     async fetch(req) {
       const url = new URL(req.url);
       const pathname = url.pathname;

@@ -17,6 +17,7 @@ import {
   insertLocationsInclude,
   removeLocationsInclude,
 } from '../cli/lib/nginx';
+import { buildAgentsMd, buildEnvContent } from '../cli/lib/scaffold';
 
 const FAKE_TOKEN = '123456789:TEST_TOKEN_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345';
 
@@ -281,5 +282,71 @@ server {
     expect(snippet).toContain('location = /demo-app {');
     expect(snippet).toContain('location ^~ /demo-app/ {');
     expect(snippet).toContain('frame-ancestors https://web.telegram.org https://*.telegram.org;');
+  });
+});
+
+describe('Scaffold generators', () => {
+  it('generates project AGENTS.md and .env consistently for webhook+miniapp+sqlite', () => {
+    const cfg = {
+      repoRoot: '/opt/tgwebhooksetup',
+      bunBin: '/usr/local/bin/bun',
+      project: 'client-bot',
+      projectDir: '/opt/client-bot',
+      botMode: 'webhook' as const,
+      botToken: FAKE_TOKEN,
+      secretToken: 'sec-123',
+      ownerChatIds: '42',
+      webhookDomain: 'https://bot.example.com',
+      webhookPath: '/client-bot_abc123',
+      port: 44123,
+      miniappEnabled: true,
+      miniappPath: '/client-app',
+      miniappTitle: 'Client App',
+      miniappSetMenuButton: true,
+      dbType: 'sqlite' as const,
+      dbName: '',
+      dbUser: '',
+      dbPass: '',
+    };
+    const md = buildAgentsMd(cfg);
+    expect(md).toContain('# AGENTS.md — client-bot');
+    expect(md).toContain('docs/TG_API.md');
+    expect(md).toContain('docs/MINIAPP.md');
+    expect(md).toContain('https://bot.example.com/client-app/');
+    expect(md).toContain('bun run webhook:status');
+
+    const env = buildEnvContent(cfg);
+    expect(env).toContain('MINIAPP_ENABLED=1');
+    expect(env).toContain('DB_FILE=./data/client-bot.sqlite3');
+  });
+
+  it('omits Mini App docs pointer in polling+mariadb mode', () => {
+    const cfg = {
+      repoRoot: '/opt/tgwebhooksetup',
+      bunBin: '/usr/local/bin/bun',
+      project: 'poller',
+      projectDir: '/opt/poller',
+      botMode: 'polling' as const,
+      botToken: FAKE_TOKEN,
+      secretToken: '',
+      ownerChatIds: '',
+      webhookDomain: '',
+      webhookPath: '',
+      port: null,
+      miniappEnabled: false,
+      miniappPath: '',
+      miniappTitle: '',
+      miniappSetMenuButton: false,
+      dbType: 'mariadb' as const,
+      dbName: 'poller_db',
+      dbUser: 'poller_user',
+      dbPass: 'secret',
+    };
+    const md = buildAgentsMd(cfg);
+    expect(md).not.toContain('docs/MINIAPP.md');
+    expect(md).toContain('poller_db');
+    const env = buildEnvContent(cfg);
+    expect(env).toContain('DB_HOST=127.0.0.1');
+    expect(env).toContain('DB_NAME=poller_db');
   });
 });

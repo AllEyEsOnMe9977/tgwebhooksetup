@@ -83,7 +83,28 @@ switch (cmd) {
     break;
   }
 
+  case 'status': {
+    let localHealth: unknown = null;
+    if (config.botMode === 'webhook' && config.port) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${config.port}/health`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        localHealth = { status: res.status, body: await res.json().catch(() => null) };
+      } catch (err) {
+        localHealth = { error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    const [me, webhook, menu] = await Promise.all([
+      tg.getMe(),
+      tg.getWebhookInfo(),
+      tg.getChatMenuButton(),
+    ]);
+    printJson({ mode: config.botMode, localHealth, me, webhook, menu });
+    break;
+  }
+
   default:
-    console.log('Usage: bun run scripts/webhook-manage.ts {info|set|delete|test|me|menu [set]}');
+    console.log('Usage: bun run scripts/webhook-manage.ts {status|info|set|delete|test|me|menu [set]}');
     process.exit(1);
 }

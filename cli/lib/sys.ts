@@ -112,9 +112,77 @@ export async function getDefaultHostname(): Promise<string> {
 
 export async function ensureAptPackages(packages: string[]): Promise<void> {
   if (!packages.length) return;
-  msg(`Ensuring system packages: ${packages.join(', ')}`);
+  const missing: string[] = [];
+  for (const pkg of packages) {
+    const check = await run(['dpkg', '-s', pkg]);
+    if (check.exitCode !== 0 || !check.stdout.includes('Status: install ok installed')) {
+      missing.push(pkg);
+    }
+  }
+  if (!missing.length) {
+    msg(`System packages already installed (${packages.join(', ')}) — skipping apt-get.`);
+    return;
+  }
+  msg(`Installing missing system packages: ${missing.join(', ')}`);
   await runChecked(['apt-get', 'update', '-qq'], { inherit: true });
-  await runChecked(['apt-get', 'install', '-y', '-qq', ...packages], { inherit: true });
+  await runChecked(['apt-get', 'install', '-y', '-qq', ...missing], { inherit: true });
+}
+
+export interface VerifiedBot {
+  id: number;
+  username: string;
+  first_name: string;
+}
+
+/** Validate a Telegram bot token live via `getMe` before touching Nginx/DB/systemd. */
+export async function verifyBotToken(token: string): Promise<VerifiedBot> {
+  const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, {
+    signal: AbortSignal.timeout(8_000),
+  });
+  const json = (await res.json().catch(() => null)) as
+    | { ok?: boolean; result?: VerifiedBot; description?: string }
+    | null;
+  if (!res.ok || !json?.ok || !json.result) {
+    throw new Error(
+      `Bot token rejected by Telegram API (${res.status}): ${json?.description || 'invalid token'}`
+    );
+  }
+  return json.result;
+}
+
+/** Poll local /health (webhook) or systemd ActiveState (polling) after startup. */
+export async function waitForServiceHealth(opts: {
+  project: string;
+  port?: number | null;
+  timeoutMs?: number;
+}): Promise<{ ok: boolean; detail: string }> {
+  const deadline = Date.now() + (opts.timeoutMs ?? 6_000);
+
+  while (Date.now() < deadline) {
+    const active = await run(['systemctl', 'is-active', `${opts.project}.service`]);
+    if (active.stdout === 'active') {
+      if (!opts.port) {
+        return { ok: true, detail: 'systemd active (polling mode)' };
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${opts.port}/health`, {
+          signal: AbortSignal.timeout(1_500),
+        });
+        if (res.ok) {
+          return { ok: true, detail: `HTTP ${res.status} at http://127.0.0.1:${opts.port}/health` };
+        }
+      } catch {
+        // Server still booting — retry shortly
+      }
+    }
+    await Bun.sleep(300);
+  }
+
+  const logs = await run(['journalctl', '-u', opts.project, '-n', '20', '--no-pager']);
+  return {
+    ok: false,
+    detail: logs.stdout || logs.stderr || 'Service did not become healthy in time.',
+  };
 }
 
 export async function ensureSystemUser(name: string): Promise<void> {

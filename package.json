@@ -10,7 +10,8 @@
     "lint": "bun lint",
     "fmt": "bun fmt",
     "setup": "bun run cli/setup.ts",
-    "uninstall": "bun run cli/uninstall.ts"
+    "uninstall": "bun run cli/uninstall.ts",
+    "list": "bun run cli/list.ts"
   },
   "devDependencies": {
     "@types/bun": "latest"
