@@ -138,7 +138,7 @@ export function insertLocationsInclude(content: string, includeDir: string): str
 
   const before = content.slice(0, sslBlock.closeBrace).replace(/[ \t]*$/, '');
   const sep = before.endsWith('\n') ? '' : '\n';
-  return `${before}${sep}\n    ${incDirective}\n${content.slice(sslBlock.closeBrace)}`;
+  return `${before}${sep}    ${incDirective}\n${content.slice(sslBlock.closeBrace)}`;
 }
 
 /** Remove `include <includeDir>/*.conf;` cleanly from an existing server block. */
