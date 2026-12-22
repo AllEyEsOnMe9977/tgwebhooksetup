@@ -80,6 +80,16 @@ export function parseEnvFile(filePath: string): Record<string, string> {
   return out;
 }
 
+function stripSection(source: string, tag: string): string {
+  const re = new RegExp(`^[ \\t]*// \\{\\{${tag}_START\\}\\}\\r?\\n[\\s\\S]*?^[ \\t]*// \\{\\{${tag}_END\\}\\}\\r?\\n?`, 'gm');
+  return source.replace(re, '');
+}
+
+function unwrapSection(source: string, tag: string): string {
+  const re = new RegExp(`^[ \\t]*// \\{\\{${tag}_(?:START|END)\\}\\}\\r?\\n`, 'gm');
+  return source.replace(re, '');
+}
+
 export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
   const tgSrc = resolve(cfg.repoRoot, 'templates', 'templateBun', 'tg');
   const starterSrc = resolve(cfg.repoRoot, 'templates', 'templateBun', 'starter');
@@ -134,8 +144,14 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
   chmodSync(join(cfg.projectDir, 'router.ts'), 0o640);
 
   if (cfg.botMode === 'webhook') {
-    copyFileSync(join(starterSrc, 'server.ts'), join(cfg.projectDir, 'server.ts'));
-    chmodSync(join(cfg.projectDir, 'server.ts'), 0o640);
+    let serverCode = readFileSync(join(starterSrc, 'server.ts'), 'utf8');
+    serverCode = cfg.miniappEnabled
+      ? unwrapSection(serverCode, 'MINIAPP')
+      : stripSection(serverCode, 'MINIAPP');
+    if (!cfg.miniappEnabled) {
+      serverCode = serverCode.replace('tg: TelegramAPI,', '_tg: TelegramAPI,');
+    }
+    writeFileSync(join(cfg.projectDir, 'server.ts'), serverCode, { mode: 0o640 });
     copyFileSync(
       join(starterSrc, 'scripts', 'webhook-manage.ts'),
       join(cfg.projectDir, 'scripts', 'webhook-manage.ts')
@@ -148,8 +164,12 @@ export async function scaffoldProject(cfg: ScaffoldConfig): Promise<void> {
     chmodSync(join(cfg.projectDir, 'miniapp', 'api.ts'), 0o640);
   }
 
-  // Wire optional db.ts into bot.ts
+  // Wire optional db.ts & mode block into bot.ts so `bun check` passes cleanly in every mode.
   let botCode = readFileSync(join(starterSrc, 'bot.ts'), 'utf8');
+  botCode =
+    cfg.botMode === 'webhook'
+      ? unwrapSection(botCode, 'WEBHOOK')
+      : stripSection(botCode, 'WEBHOOK');
   if (cfg.dbType === 'sqlite') {
     copyFileSync(join(starterSrc, 'db.sqlite.ts'), join(cfg.projectDir, 'db.ts'));
     chmodSync(join(cfg.projectDir, 'db.ts'), 0o640);

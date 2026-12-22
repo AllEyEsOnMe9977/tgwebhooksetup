@@ -59,6 +59,7 @@ async function notifyOwners(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  // {{WEBHOOK_START}}
   if (config.botMode === 'webhook') {
     const { startWebhookServer } = await import('./server');
     const server = startWebhookServer(tg, config, handleUpdate);
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
     process.once('SIGTERM', shutdown);
     return;
   }
+  // {{WEBHOOK_END}}
 
   // Polling mode
   await tg.deleteWebhook();

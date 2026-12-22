@@ -2,10 +2,14 @@
 // Handles Telegram webhook verification, /health, Mini App static assets, and /api/*.
 
 import { timingSafeEqual } from 'node:crypto';
+// {{MINIAPP_START}}
 import { join, resolve, sep } from 'node:path';
+// {{MINIAPP_END}}
 import type { TelegramAPI, TelegramUpdate } from './tg/tgApi';
 import type { BotConfig } from './config';
+// {{MINIAPP_START}}
 import { handleMiniAppApi } from './miniapp/api';
+// {{MINIAPP_END}}
 
 function verifySecret(headerValue: string | null, expected: string): boolean {
   if (!headerValue || !expected) return false;
@@ -14,6 +18,7 @@ function verifySecret(headerValue: string | null, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// {{MINIAPP_START}}
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -21,15 +26,18 @@ function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+// {{MINIAPP_END}}
 
 export function startWebhookServer(
   tg: TelegramAPI,
   config: BotConfig,
   handleUpdate: (update: TelegramUpdate) => Promise<void>
 ) {
+  // {{MINIAPP_START}}
   const miniappRoot = resolve(import.meta.dir, 'miniapp', 'public');
   const miniappPrefix = `${config.miniappPath}/`;
   const miniappApiPrefix = `${config.miniappPath}/api/`;
+  // {{MINIAPP_END}}
 
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -70,6 +78,7 @@ export function startWebhookServer(
         return new Response('OK', { status: 200 });
       }
 
+      // {{MINIAPP_START}}
       // Optional Telegram Mini App routes
       if (config.miniappEnabled) {
         if (pathname === config.miniappPath) {
@@ -117,6 +126,7 @@ export function startWebhookServer(
           });
         }
       }
+      // {{MINIAPP_END}}
 
       return new Response('Not Found', { status: 404 });
     },
